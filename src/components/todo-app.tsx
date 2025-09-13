@@ -1,9 +1,22 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
+import {
+  collection,
+  addDoc,
+  getDocs,
+  updateDoc,
+  deleteDoc,
+  doc,
+  serverTimestamp,
+  query,
+  orderBy,
+  onSnapshot,
+} from 'firebase/firestore';
 import { Plus, Trash2 } from 'lucide-react';
-import { useLocalStorage } from '@/hooks/use-local-storage';
+
+import { db } from '@/lib/firebase';
 import type { Task } from '@/types';
 
 import { Button } from '@/components/ui/button';
@@ -20,17 +33,34 @@ import { Separator } from '@/components/ui/separator';
 import { AiSuggestions } from '@/components/ai-suggestions';
 
 export function TodoApp() {
-  const [tasks, setTasks] = useLocalStorage<Task[]>('tasks', []);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [newTaskText, setNewTaskText] = useState('');
+  const [loading, setLoading] = useState(true);
 
-  const handleAddTask = (text: string) => {
+  useEffect(() => {
+    const q = query(collection(db, 'tasks'), orderBy('createdAt', 'desc'));
+    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+      const tasksArr: Task[] = [];
+      querySnapshot.forEach((doc) => {
+        tasksArr.push({ ...doc.data(), id: doc.id } as Task);
+      });
+      setTasks(tasksArr);
+      setLoading(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const handleAddTask = async (text: string) => {
     if (text.trim() === '') return;
-    const newTask: Task = {
-      id: crypto.randomUUID(),
-      text,
-      completed: false,
-    };
-    setTasks([...tasks, newTask]);
+    try {
+      await addDoc(collection(db, 'tasks'), {
+        text: text,
+        completed: false,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      console.error('Error adding task: ', error);
+    }
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -39,16 +69,19 @@ export function TodoApp() {
     setNewTaskText('');
   };
 
-  const toggleTaskCompletion = (id: string) => {
-    setTasks(
-      tasks.map((task) =>
-        task.id === id ? { ...task, completed: !task.completed } : task
-      )
-    );
+  const toggleTaskCompletion = async (id: string) => {
+    const task = tasks.find((task) => task.id === id);
+    if (task) {
+      const taskRef = doc(db, 'tasks', id);
+      await updateDoc(taskRef, {
+        completed: !task.completed,
+      });
+    }
   };
 
-  const deleteTask = (id: string) => {
-    setTasks(tasks.filter((task) => task.id !== id));
+  const deleteTask = async (id: string) => {
+    const taskRef = doc(db, 'tasks', id);
+    await deleteDoc(taskRef);
   };
 
   const incompleteTasksCount = tasks.filter((task) => !task.completed).length;
@@ -82,7 +115,11 @@ export function TodoApp() {
         <Separator className="my-4" />
 
         <div className="space-y-2">
-          {tasks.length > 0 ? (
+          {loading ? (
+            <p className="py-4 text-center text-muted-foreground">
+              Loading tasks...
+            </p>
+          ) : tasks.length > 0 ? (
             tasks.map((task) => (
               <div
                 key={task.id}
@@ -93,7 +130,9 @@ export function TodoApp() {
                   checked={task.completed}
                   onCheckedChange={() => toggleTaskCompletion(task.id)}
                   className="mr-3"
-                  aria-label={`Mark task as ${task.completed ? 'incomplete' : 'complete'}`}
+                  aria-label={`Mark task as ${
+                    task.completed ? 'incomplete' : 'complete'
+                  }`}
                 />
                 <label
                   htmlFor={`task-${task.id}`}
