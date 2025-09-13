@@ -3,17 +3,15 @@
 import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import {
-  collection,
-  addDoc,
-  getDocs,
-  updateDoc,
-  deleteDoc,
-  doc,
+  ref,
+  push,
+  onValue,
+  update,
+  remove,
   serverTimestamp,
   query,
-  orderBy,
-  onSnapshot,
-} from 'firebase/firestore';
+  orderByChild,
+} from 'firebase/database';
 import { Plus, Trash2 } from 'lucide-react';
 
 import { db } from '@/lib/firebase';
@@ -38,13 +36,19 @@ export function TodoApp() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const q = query(collection(db, 'tasks'), orderBy('createdAt', 'desc'));
-    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+    const tasksRef = ref(db, 'tasks');
+    const q = query(tasksRef, orderByChild('createdAt'));
+
+    const unsubscribe = onValue(q, (snapshot) => {
+      const tasksData = snapshot.val();
       const tasksArr: Task[] = [];
-      querySnapshot.forEach((doc) => {
-        tasksArr.push({ ...doc.data(), id: doc.id } as Task);
-      });
-      setTasks(tasksArr);
+      if (tasksData) {
+        Object.keys(tasksData).forEach((key) => {
+          tasksArr.push({ ...tasksData[key], id: key });
+        });
+      }
+      // Realtime Database sorts ascending, so we reverse for descending order
+      setTasks(tasksArr.reverse());
       setLoading(false);
     });
     return () => unsubscribe();
@@ -53,7 +57,8 @@ export function TodoApp() {
   const handleAddTask = async (text: string) => {
     if (text.trim() === '') return;
     try {
-      await addDoc(collection(db, 'tasks'), {
+      const tasksRef = ref(db, 'tasks');
+      await push(tasksRef, {
         text: text,
         completed: false,
         createdAt: serverTimestamp(),
@@ -72,16 +77,16 @@ export function TodoApp() {
   const toggleTaskCompletion = async (id: string) => {
     const task = tasks.find((task) => task.id === id);
     if (task) {
-      const taskRef = doc(db, 'tasks', id);
-      await updateDoc(taskRef, {
+      const taskRef = ref(db, `tasks/${id}`);
+      await update(taskRef, {
         completed: !task.completed,
       });
     }
   };
 
   const deleteTask = async (id: string) => {
-    const taskRef = doc(db, 'tasks', id);
-    await deleteDoc(taskRef);
+    const taskRef = ref(db, `tasks/${id}`);
+    await remove(taskRef);
   };
 
   const incompleteTasksCount = tasks.filter((task) => !task.completed).length;
